@@ -1,0 +1,103 @@
+/* Kara · OBD2 — tema negro con detalles en rojo (como el avatar de Kara).
+   Negro #0a0a0a, rojo #e10600. Números grandes, pocos toques. */
+:root{
+  --red:#e10600; --red-dark:#8f0400; --red-soft:#ff5148; --red-dim:#2a0d0b;
+  --bg:#0a0a0a; --card:#141414; --card2:#1e1e1e;
+  --ink:#f5f5f5; --muted:#a8a8a8; --line:#2b2b2b;
+  --ok:#2fbf71; --warn:#f5a623; --bad:#ff5148;
+}
+*{box-sizing:border-box}
+html,body{margin:0;padding:0}
+body{font-family:system-ui,-apple-system,"Segoe UI",Roboto,Arial,sans-serif;background:var(--bg);color:var(--ink);font-size:16px;line-height:1.45}
+.topbar{background:#000;color:#fff;border-bottom:4px solid var(--red)}
+.topbar-inner{max-width:960px;margin:0 auto;padding:10px 14px;display:flex;gap:12px;align-items:center;flex-wrap:wrap}
+.logo{height:44px;width:auto;background:#000;border:1px solid var(--red);border-radius:8px;padding:2px 6px}
+.topbar h1{font-size:22px;margin:0;letter-spacing:1px;line-height:1.1;color:#fff}
+.topbar h1 .kara-red{color:var(--red-soft)}
+.topbar .sub{font-size:13px;opacity:.92}
+.pill{margin-left:auto;background:#3a3a3a;color:#fff;font-weight:700;font-size:13px;padding:5px 12px;border-radius:999px}
+.pill.ok{background:var(--ok);color:#06210f}
+.pill.warn{background:var(--red);color:#fff}
+.pill.bad{background:var(--bad);color:#fff}
+.nav{background:#000;position:sticky;top:0;z-index:20;overflow-x:auto;border-bottom:3px solid var(--red)}
+.nav-inner{max-width:960px;margin:0 auto;display:flex;gap:2px;padding:0 8px}
+.nav button{background:transparent;border:0;color:#b9b9b9;padding:14px 13px;font-size:16px;font-weight:600;cursor:pointer;white-space:nowrap;border-bottom:3px solid transparent}
+.nav button.active{color:#fff;border-bottom-color:var(--red)}
+main{max-width:960px;margin:0 auto;padding:14px 14px 48px}
+section.view{display:none}
+section.view.active{display:block}
+.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:16px;margin:0 0 14px}
+.card h2{margin:0 0 8px;font-size:18px;color:#fff}
+.card h2 .demo-tag{font-size:12px;vertical-align:middle}
+.muted{color:var(--muted);font-size:14px}
+.small{font-size:13px}
+label{display:block;font-weight:600;margin:10px 0 4px}
+input,select,textarea{width:100%;padding:12px;border:1px solid var(--line);border-radius:8px;font-size:16px;background:var(--card2);color:var(--ink)}
+.btn{display:inline-block;border:0;border-radius:10px;padding:13px 18px;font-size:16px;font-weight:700;cursor:pointer;margin:6px 6px 0 0}
+.btn-big{width:100%;padding:16px;font-size:18px;margin:8px 0 0}
+.btn-primary{background:var(--red);color:#fff}
+.btn-accent{background:var(--red-dim);color:#ffd9d6;border:1px solid var(--red)}
+.btn-ghost{background:var(--card2);color:var(--ink);border:1px solid var(--line)}
+.btn-danger{background:var(--bad);color:#fff}
+.btn-small{padding:8px 12px;font-size:14px}
+.btn:disabled{opacity:.45;cursor:not-allowed}
+.hidden{display:none!important}
+.notice{border-radius:10px;padding:12px;margin:10px 0;font-size:15px}
+.notice.info{background:#1a1a1a;border:1px solid var(--line)}
+.notice.warn{background:#2a0d0b;color:#ffc9c4;border:1px solid var(--red)}
+.notice.error{background:#3d0d0b;color:#ffc9c4;border:1px solid var(--red)}
+.notice.ok{background:#0d3d22;color:#b8f0cd}
+.gauges{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-bottom:12px}
+@media(max-width:520px){.gauges{grid-template-columns:1fr}}
+.gauge{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:16px;text-align:center}
+.gauge-label{font-size:14px;font-weight:700;color:var(--muted);letter-spacing:1px;text-transform:uppercase}
+.gauge-value{font-size:56px;font-weight:800;line-height:1.1;font-variant-numeric:tabular-nums}
+.gauge-value .unit{font-size:22px;color:var(--muted);font-weight:600}
+.bar{height:10px;background:var(--card2);border-radius:99px;margin-top:10px;overflow:hidden}
+.bar>div{height:100%;background:linear-gradient(90deg,var(--red-dark),var(--red) 70%,var(--red-soft));width:0%;transition:width .2s}
+.tiles{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:10px;margin-bottom:14px}
+.tile{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:12px}
+.tile-label{font-size:13px;color:var(--muted);font-weight:600}
+.tile-value{font-size:26px;font-weight:800;font-variant-numeric:tabular-nums}
+.tile.warn{border-color:var(--warn)}
+.tile.warn .tile-value{color:var(--warn)}
+.tile.bad{border-color:var(--bad)}
+.tile.bad .tile-value{color:var(--bad)}
+.dtc-item{background:var(--card2);border:1px solid var(--line);border-left:5px solid var(--red);border-radius:8px;padding:12px;margin:8px 0;font-size:15px}
+.badge{display:inline-block;padding:2px 8px;border-radius:999px;font-size:12px;font-weight:700;background:#33465e;color:#dbe7f3}
+.badge.warn{background:var(--warn);color:#17222e}
+.badge.ok{background:var(--ok);color:#06210f}
+.badge.bad{background:var(--bad);color:#fff}
+.badge.demo{background:var(--red);color:#fff}
+.badge.red{background:var(--red-dim);color:#ffb3ae;border:1px solid var(--red)}
+.list-item{border:1px solid var(--line);border-radius:10px;padding:12px;margin:10px 0;background:var(--card2)}
+.syncbar{display:flex;gap:10px;align-items:center;flex-wrap:wrap;background:var(--card2);border:1px solid var(--line);border-radius:10px;padding:10px 12px;margin:0 0 14px;font-size:14px}
+.syncbar .dot{width:12px;height:12px;border-radius:50%;background:var(--bad);display:inline-block}
+.log{font-size:13px;color:var(--muted);margin-top:10px;max-height:180px;overflow-y:auto}
+.log div{padding:2px 0;border-bottom:1px solid var(--line)}
+footer{max-width:960px;margin:0 auto;padding:16px 14px 32px;color:var(--muted);font-size:13px;border-top:3px solid var(--red)}
+footer .bar{height:4px;background:var(--red);width:64px;margin-bottom:10px}
+/* Gráficas de telemetría */
+.chart-block{margin:0 0 14px}
+.chart-label{font-size:13px;font-weight:700;color:var(--muted);letter-spacing:1px;text-transform:uppercase;margin-bottom:4px}
+.chart{width:100%;height:90px;display:block;background:var(--card2);border:1px solid var(--line);border-radius:8px}
+.big-timer{text-align:center;font-size:64px;font-weight:800;line-height:1.1;font-variant-numeric:tabular-nums;color:#fff}
+.big-timer .unit{font-size:22px;color:var(--muted);font-weight:600}
+/* Filas de monitores / pruebas */
+.monitor-row{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:9px 2px;border-bottom:1px solid var(--line);font-size:15px}
+.monitor-row:last-child{border-bottom:0}
+.monitor-row .m-name{font-weight:600}
+.kv{display:grid;grid-template-columns:auto 1fr;gap:4px 12px;font-size:15px;margin:8px 0}
+.kv dt{color:var(--muted);font-weight:600}
+.kv dd{margin:0;word-break:break-all}
+.mono{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:14px;word-break:break-all;background:var(--card2);border:1px solid var(--line);border-radius:8px;padding:10px}
+/* Interruptor (toggle) de Kara en vivo */
+.switch-row{display:flex;justify-content:space-between;align-items:center;gap:12px;margin:12px 0;font-size:17px;font-weight:700}
+.switch{position:relative;display:inline-block;width:64px;height:36px;flex:none}
+.switch input{opacity:0;width:0;height:0;margin:0}
+.switch .slider{position:absolute;inset:0;background:#3a3a3a;border-radius:999px;transition:.2s;cursor:pointer;border:1px solid var(--line)}
+.switch .slider:before{content:"";position:absolute;height:28px;width:28px;left:3px;top:3px;background:#fff;border-radius:50%;transition:.2s}
+.switch input:checked + .slider{background:var(--red);border-color:var(--red)}
+.switch input:checked + .slider:before{transform:translateX(28px)}
+.live-dot{display:inline-block;width:12px;height:12px;border-radius:50%;background:var(--bad);margin-right:6px;vertical-align:middle}
+.live-dot.on{background:var(--red);box-shadow:0 0 8px var(--red)}

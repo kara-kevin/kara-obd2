@@ -1,0 +1,257 @@
+<!doctype html>
+<html lang="es-MX">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Kara · OBD2</title>
+<meta name="description" content="Kara — escáner OBD2 por Bluetooth (Veepeak BLE+) para Ram 2500 y Saveiro 2020. Tablero en vivo, diagnóstico profundo, telemetría y transmisión en vivo a Kara.">
+<meta name="theme-color" content="#0a0a0a">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/icon-192.png" type="image/png">
+<link rel="apple-touch-icon" href="icons/icon-192.png">
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<header class="topbar">
+  <div class="topbar-inner">
+    <img class="logo" src="icons/icon-192.png" alt="Kara" onerror="this.style.display='none'">
+    <div>
+      <h1>KARA<span class="kara-red"> · OBD2</span></h1>
+      <div class="sub">Ram 2500 · Saveiro 2020</div>
+    </div>
+    <span class="pill" id="status-pill">Desconectado</span>
+  </div>
+</header>
+
+<nav class="nav" aria-label="Secciones">
+  <div class="nav-inner" id="nav">
+    <button data-view="conectar" class="active" type="button">Conectar</button>
+    <button data-view="tablero" type="button">Tablero</button>
+    <button data-view="codigos" type="button">Códigos</button>
+    <button data-view="diagnostico" type="button">Diagnóstico</button>
+    <button data-view="telemetria" type="button">Telemetría</button>
+    <button data-view="codificacion" type="button">Codificación</button>
+    <button data-view="modulos" type="button">Módulos</button>
+    <button data-view="live" type="button">Kara en vivo</button>
+    <button data-view="historial" type="button">Historial</button>
+  </div>
+</nav>
+
+<main>
+  <div id="ble-warning" class="notice warn hidden">Este navegador no tiene Web Bluetooth. Para conectar el adaptador usa Chrome en Android. El modo demo sí funciona aquí.</div>
+
+  <!-- CONECTAR -->
+  <section id="view-conectar" class="view active">
+    <div class="card">
+      <h2>Vehículo</h2>
+      <label for="vehicle">¿Qué vas a escanear?</label>
+      <select id="vehicle"></select>
+      <p class="muted small">El protocolo lo detecta solo el adaptador (J1850 VPW en la Ram, CAN en la Saveiro).</p>
+    </div>
+
+    <div class="card">
+      <h2>Conexión</h2>
+      <button id="btn-connect-ble" class="btn btn-primary btn-big" type="button">Conectar adaptador (Bluetooth)</button>
+      <button id="btn-demo" class="btn btn-accent btn-big" type="button">Modo demo (sin adaptador)</button>
+      <button id="btn-disconnect" class="btn btn-ghost btn-big" type="button" disabled>Desconectar</button>
+      <p class="muted small">Adaptador: Veepeak OBDCheck BLE+ (o cualquier ELM327 Bluetooth LE). Conéctalo al puerto OBD2, abre el switch y ten el Bluetooth prendido. Chrome en Android.</p>
+      <button id="install-btn" class="btn btn-ghost hidden" type="button">Instalar app en este teléfono</button>
+      <p id="install-hint" class="muted small hidden">En Chrome (Android): menú ⋮ → “Instalar app” o “Agregar a pantalla principal”.</p>
+    </div>
+
+    <div class="card">
+      <h2>Estado</h2>
+      <div id="conn-info">Sin conexión.</div>
+      <div id="conn-log" class="log"></div>
+    </div>
+  </section>
+
+  <!-- TABLERO -->
+  <section id="view-tablero" class="view">
+    <div id="dtc-alert" class="notice error hidden"></div>
+    <div class="gauges">
+      <div class="gauge big">
+        <div class="gauge-label">RPM</div>
+        <div class="gauge-value" id="g-rpm">—</div>
+        <div class="bar"><div id="g-rpm-bar"></div></div>
+      </div>
+      <div class="gauge big">
+        <div class="gauge-label">Velocidad</div>
+        <div class="gauge-value"><span id="g-speed">—</span> <span class="unit">km/h</span></div>
+      </div>
+    </div>
+
+    <div class="tiles">
+      <div class="tile"><div class="tile-label">Refrigerante</div><div class="tile-value" id="t-coolant">—</div></div>
+      <div class="tile"><div class="tile-label">Aire admisión</div><div class="tile-value" id="t-iat">—</div></div>
+      <div class="tile"><div class="tile-label">Acelerador</div><div class="tile-value" id="t-throttle">—</div></div>
+      <div class="tile"><div class="tile-label">Carga motor</div><div class="tile-value" id="t-load">—</div></div>
+      <div class="tile"><div class="tile-label">Combustible</div><div class="tile-value" id="t-fuel">—</div></div>
+      <div class="tile"><div class="tile-label">Voltaje</div><div class="tile-value" id="t-volt">—</div></div>
+      <div class="tile"><div class="tile-label">Flujo aire (MAF)</div><div class="tile-value" id="t-maf">—</div></div>
+      <div class="tile"><div class="tile-label">Ajuste corto B1</div><div class="tile-value" id="t-stft">—</div></div>
+      <div class="tile"><div class="tile-label">Ajuste largo B1</div><div class="tile-value" id="t-ltft">—</div></div>
+      <div class="tile"><div class="tile-label">Sensor O2 B1S1</div><div class="tile-value" id="t-o2">—</div></div>
+    </div>
+
+    <div class="card">
+      <p class="muted" id="sess-info">Sin sesión activa</p>
+      <button id="btn-end-session" class="btn btn-primary" type="button">Terminar y guardar sesión</button>
+      <button id="btn-share-live" class="btn btn-accent" type="button">Compartir resumen</button>
+      <p class="muted small">El resumen se copia o se comparte como texto, para pegarlo en el chat con Muse y que te diga el diagnóstico.</p>
+    </div>
+  </section>
+
+  <!-- CÓDIGOS -->
+  <section id="view-codigos" class="view">
+    <div class="card">
+      <h2>Códigos de falla (DTC)</h2>
+      <button id="btn-read-dtc" class="btn btn-primary btn-big" type="button">Leer códigos</button>
+      <button id="btn-clear-dtc" class="btn btn-danger btn-big" type="button" disabled>Borrar códigos</button>
+      <p class="muted small">Borrar apaga el testigo Check Engine. Anota los códigos antes de borrarlos.</p>
+      <div id="dtc-list"><p class="muted">Conéctate y pulsa “Leer códigos”.</p></div>
+      <p class="muted small" id="freeze-line"></p>
+    </div>
+    <div class="card hidden" id="demo-fault-box">
+      <h2>Probar fallas (solo modo demo)</h2>
+      <button id="btn-inject-fault" class="btn btn-accent" type="button">Simular falla (P0300 + P0171)</button>
+      <button id="btn-clear-fault" class="btn btn-ghost" type="button">Quitar falla simulada</button>
+    </div>
+  </section>
+
+  <!-- DIAGNÓSTICO PROFUNDO -->
+  <section id="view-diagnostico" class="view">
+    <div class="card">
+      <h2>Testigo y monitores (readiness)</h2>
+      <p class="muted small">El testigo Check Engine y qué pruebas internas del sistema ya se completaron. Para pasar verificación, los monitores deben estar completos.</p>
+      <button id="btn-readiness" class="btn btn-primary btn-big" type="button">Leer monitores</button>
+      <div id="readiness-out"><p class="muted">Conéctate y pulsa “Leer monitores”.</p></div>
+    </div>
+    <div class="card">
+      <h2>Códigos por tipo</h2>
+      <button id="btn-read-all-dtcs" class="btn btn-primary btn-big" type="button">Leer guardados, pendientes y permanentes</button>
+      <div id="dtc-all-out"><p class="muted">Los códigos permanentes no se borran con el escáner: solo se quitan cuando el vehículo confirma que la falla ya no existe.</p></div>
+    </div>
+    <div class="card">
+      <h2>Pruebas Modo 06</h2>
+      <p class="muted small">Resultados de las pruebas internas del módulo: fallas de encendido, sensores de oxígeno y EVAP.</p>
+      <button id="btn-mode06" class="btn btn-primary btn-big" type="button">Leer pruebas Modo 06</button>
+      <div id="mode06-out"><p class="muted">Conéctate y pulsa “Leer pruebas Modo 06”.</p></div>
+    </div>
+    <div class="card">
+      <h2>Info del vehículo (Modo 09)</h2>
+      <button id="btn-vehicle-info" class="btn btn-primary btn-big" type="button">Leer info del vehículo</button>
+      <div id="vehicle-info-out"><p class="muted">VIN, identificaciones de calibración (CALID) y sumas de verificación (CVN).</p></div>
+    </div>
+  </section>
+
+  <!-- TELEMETRÍA -->
+  <section id="view-telemetria" class="view">
+    <div class="card">
+      <h2>0–100 km/h</h2>
+      <div class="big-timer"><span id="t0100-value">—</span></div>
+      <p class="muted small" id="t0100-state">Toca “Medir 0–100” con el vehículo parado. El cronómetro arranca solo al acelerar y se detiene a los 100 km/h.</p>
+      <button id="btn-0100-arm" class="btn btn-primary btn-big" type="button">Medir 0–100</button>
+      <p class="muted small">Mejor tiempo: <strong id="t0100-best">—</strong></p>
+    </div>
+    <div class="card">
+      <h2>Gráficas en vivo</h2>
+      <div class="chart-block"><div class="chart-label">RPM</div><canvas id="ch-rpm" class="chart"></canvas></div>
+      <div class="chart-block"><div class="chart-label">Temperatura refrigerante (°C)</div><canvas id="ch-coolant" class="chart"></canvas></div>
+      <div class="chart-block"><div class="chart-label">Acelerador (%)</div><canvas id="ch-throttle" class="chart"></canvas></div>
+      <div class="chart-block"><div class="chart-label">Ajuste largo de combustible (%)</div><canvas id="ch-ltft" class="chart"></canvas></div>
+      <p class="muted small">Las gráficas muestran los últimos ~2 minutos. Se dibujan solo cuando estás en esta pestaña.</p>
+    </div>
+    <div class="card">
+      <h2>Mínimos y máximos de la sesión</h2>
+      <div id="minmax-out"><p class="muted">Conéctate para empezar a registrar.</p></div>
+    </div>
+  </section>
+
+  <!-- CODIFICACIÓN -->
+  <section id="view-codificacion" class="view">
+    <div class="notice warn"><strong>Ojo:</strong> la codificación es específica de cada marca, modelo y módulo. Escribir un valor equivocado puede dejar un módulo sin funcionar. En esta versión Kara <strong>solo lee</strong> información; no escribe nada en ningún módulo.</div>
+    <div class="card">
+      <h2>Módulos</h2>
+      <p class="muted small">Lee la información del módulo del motor (ECU) que el vehículo entrega por diagnóstico: VIN, calibraciones y, en CAN, datos UDS.</p>
+      <button id="btn-read-modules" class="btn btn-primary btn-big" type="button">Leer info de módulos</button>
+      <div id="modules-out"><p class="muted">Conéctate y pulsa “Leer info de módulos”.</p></div>
+    </div>
+    <div class="card">
+      <h2>Codificación actual (solo lectura)</h2>
+      <div id="coding-out"><p class="muted">Aquí aparece la codificación que el módulo entrega. En modo demo se muestran datos de ejemplo, marcados como DEMO.</p></div>
+      <button id="btn-write-coding" class="btn btn-danger btn-big" type="button" disabled>Escribir codificación (desactivado en V1)</button>
+      <p class="muted small">Escribir codificación es riesgoso y distinto en cada módulo. Si necesitas cambiar algo concreto, dime el módulo y el cambio y lo revisamos antes de tocar nada.</p>
+    </div>
+  </section>
+
+  <!-- MÓDULOS -->
+  <section id="view-modulos" class="view">
+    <div class="card">
+      <h2>Escaneo de módulos (ECUs)</h2>
+      <p class="muted small">El OBD2 genérico solo garantiza hablar con el motor (y a veces con la transmisión). Este escaneo te dice qué módulos responden con el adaptador genérico. Solo pregunta, no cambia nada: no abre sesiones extendidas, no borra ni escribe.</p>
+      <button id="btn-scan-modules" class="btn btn-primary btn-big" type="button">Escanear módulos</button>
+      <div id="modules-scan-out"><p class="muted">Conéctate y pulsa “Escanear módulos”.</p></div>
+    </div>
+    <div class="card">
+      <h2>¿Por qué unos sí y otros no?</h2>
+      <p class="muted small">El puerto OBD2 es una norma de emisiones: por ley solo obliga al motor (y a veces a la transmisión). Esos módulos usan los IDs 0x7E0–0x7E7 y cualquier escáner genérico llega a ellos. ABS, bolsas de aire y carrocería no tienen un ID universal: cada marca usa el suyo (en Jeep el ABS es 0x747 y la bolsa 0x744; en VW son otros) y muchas veces van detrás de un gateway. Por eso requieren la app de la marca: AlfaOBD en la Ram, OBDeleven en la Saveiro.</p>
+      <p class="muted small">Que un módulo salga “No responde” no significa que no exista: solo que el escáner genérico no llega a él por este puerto.</p>
+    </div>
+  </section>
+
+  <!-- KARA EN VIVO -->
+  <section id="view-live" class="view">
+    <div class="card">
+      <h2><span class="live-dot" id="live-dot"></span>Kara en vivo</h2>
+      <p class="muted">Cuando está activo, la app manda cada 2 segundos una lectura a tu Supabase y Kara la ve en vivo para diagnosticar mientras manejas.</p>
+      <div class="switch-row">
+        <span>Transmitir en vivo a Kara</span>
+        <span class="switch"><input type="checkbox" id="live-toggle" aria-label="Transmitir en vivo a Kara"><span class="slider"></span></span>
+      </div>
+      <div id="live-status" class="notice info">Vivo apagado.</div>
+      <p class="muted small">Última transmisión: <span id="live-last">—</span> · Pendientes: <span id="live-pending">0</span></p>
+      <button id="btn-share-live2" class="btn btn-accent btn-big" type="button">Compartir resumen con Kara</button>
+      <p class="muted small">El resumen se copia o se comparte como texto, para pegarlo en el chat con Muse.</p>
+    </div>
+    <div class="card">
+      <h2>¿Cómo funciona?</h2>
+      <p class="muted small">La app guarda cada lectura en tu proyecto Supabase “LAAPSA Servicio Tecnico” (tabla <span class="mono">obd_live</span>) y Kara la lee desde ahí en tiempo real. Si no hay internet, las lecturas se guardan en el teléfono y se mandan al reconectar. El vivo nunca traba el tablero: si la nube no responde, solo se marca pendiente y la app sigue leyendo normal.</p>
+      <p class="muted small"><strong>El proyecto Supabase está pausado desde el 2026-11-20.</strong> Mientras no se reactive, el vivo muestra “no disponible” y todo queda en el teléfono. Para activarlo: Supabase → proyecto → Resume, y aplicar <span class="mono">supabase-schema.sql</span>.</p>
+    </div>
+  </section>
+
+  <!-- HISTORIAL -->
+  <section id="view-historial" class="view">
+    <div class="card">
+      <h2>Historial de sesiones</h2>
+      <div class="syncbar">
+        <span class="dot"></span>
+        <span id="sync-pending" class="badge">Todo sincronizado</span>
+        <button id="btn-sync" class="btn btn-accent" type="button" style="margin:0;padding:8px 12px">Sincronizar</button>
+        <span id="sync-msg" class="small muted"></span>
+      </div>
+      <p class="muted small">Las sesiones se guardan en este teléfono. Si hay internet y el proyecto Supabase está activo, también se suben a la nube.</p>
+      <div id="hist-list">—</div>
+    </div>
+  </section>
+</main>
+
+<footer>
+  <div class="bar"></div>
+  <strong>KARA · OBD2</strong> · Bluetooth LE (Veepeak OBDCheck BLE+) · Datos en el teléfono, nube opcional.<br>
+  No sustituye el diagnóstico de un taller. Si el testigo parpadea o el motor falla feo, apágalo y revisa.
+</footer>
+
+<script src="config.js"></script>
+<script src="obd.js"></script>
+<script src="dtc-codes.js"></script>
+<script src="diagnostics.js"></script>
+<script src="telemetry.js"></script>
+<script src="coding.js"></script>
+<script src="modules.js"></script>
+<script src="live.js"></script>
+<script src="demo.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
