@@ -52,7 +52,8 @@
     verification: null,
     verificationSnapshotPending: false,
     verifying: false,
-    demoTimer: null
+    demoTimer: null,
+    lastPollMs: null
   };
 
   // ---------- Utilidades ----------
@@ -293,7 +294,7 @@
       if (!supported.length || supported.indexOf(pid) >= 0) queue.push(pid);
     });
     supported.forEach(function (pid) {
-      if (OBD.FAST_PIDS.indexOf(pid) < 0 && queue.indexOf(pid) < 0 && mask.indexOf(pid) < 0) queue.push(pid);
+      if (OBD.KEY_PIDS.indexOf(pid) < 0 && queue.indexOf(pid) < 0 && mask.indexOf(pid) < 0) queue.push(pid);
     });
     state.pidQueue = queue;
     state.slowIdx = 0;
@@ -314,12 +315,14 @@
   }
 
   async function pollOnce() {
+    var cycleStart = performance.now();
     if (!state.polling || !state.connected) return;
     var src = source();
     if (!src) return;
-    var pids = OBD.FAST_PIDS.slice();
+    var pids = OBD.KEY_PIDS.slice();
     var queue = state.pidQueue && state.pidQueue.length ? state.pidQueue : OBD.SLOW_PIDS;
-    for (var q = 0; q < 3 && q < queue.length; q++) {
+    // Un solo PID lento rotativo por ciclo, para no retrasar los clave.
+    for (var q = 0; q < 1 && q < queue.length; q++) {
       pids.push(queue[state.slowIdx % queue.length]);
       state.slowIdx++;
     }
@@ -349,7 +352,10 @@
       window.TELEM.mmRender($('minmax-out'));
       window.TELEM.timerRender($('t0100-value'), $('t0100-state'), $('t0100-best'), Date.now());
     }
-    setTimeout(pollOnce, 120);
+    state.lastPollMs = Math.round((performance.now() - cycleStart) * 10) / 10;
+    if (state.polling && window.LIVE && window.LIVE.onCycle) window.LIVE.onCycle(state.lastPollMs);
+    // v8: sondeo continuo, sin pausa entre ciclos (0 ms solo cede el hilo).
+    setTimeout(pollOnce, 0);
   }
 
   function startPolling() {
@@ -915,7 +921,7 @@
         v.supported_pids = (state.supportedPids || []).slice();
       });
       await step('leyendo todos los PID', async function () {
-        var list = v.supported_pids.length ? v.supported_pids : OBD.FAST_PIDS.concat(OBD.SLOW_PIDS);
+        var list = v.supported_pids.length ? v.supported_pids : OBD.KEY_PIDS.concat(OBD.SLOW_PIDS);
         for (var i = 0; i < list.length; i++) {
           if (!alive()) return;
           var pid = list[i];
@@ -977,7 +983,7 @@
     }
   }
 
-  // Kara en vivo: la app manda una lectura cada 2 s a Supabase.
+  // Kara en vivo: la app envía al completar cada ciclo de sondeo (tope 0.5 s, con poll_ms).
     window.LIVE.configure({
       getSnapshot: function () {
         var snapshot = !!state.verificationSnapshotPending;
@@ -989,6 +995,7 @@
           vin: state.vin,
           data: state.data,
           dtcs: state.dtcs,
+        pollMs: state.lastPollMs,
           modules: state.modules || null,
           extra: {
             mode: state.mode,
