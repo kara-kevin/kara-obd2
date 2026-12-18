@@ -2,7 +2,7 @@
  * No cachea Supabase: los datos van a localStorage y se suben cuando hay red.
  * Sube CACHE_NAME en cada versión para que los usuarios reciban el shell nuevo.
  */
-const CACHE_NAME = 'kara-obd2-v3';
+const CACHE_NAME = 'kara-obd2-v4';
 const APP_SHELL = [
   './',
   './index.html',
