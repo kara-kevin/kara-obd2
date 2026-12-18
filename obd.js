@@ -326,7 +326,7 @@
     await this.send('ATZ', 5000);   // reset
     await this.send('ATE0');        // sin eco
     await this.send('ATL0');        // sin saltos de línea
-    await this.send('ATS0');        // sin espacios
+    await this.send('ATS1');        // con espacios
     await this.send('ATH0');        // sin encabezados
     await this.send('ATSP0');       // protocolo automático
     await this.send('0100', 8000);  // detecta protocolo (puede tardar)
