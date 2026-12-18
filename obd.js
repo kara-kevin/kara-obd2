@@ -28,6 +28,68 @@
   var FAST_PIDS = ['0C', '0D', '05', '11'];
   var SLOW_PIDS = ['0F', '04', '2F', '42', '10', '06', '07', '14', '0B', '0E'];
 
+/* PID modo 01 adicionales: se descubren con discoverSupportedPids() y se
+   leen en rotación; los que no están en la tabla se guardan como entero crudo. */
+(function () {
+  function def(pid, label, unit, bytes, parse) {
+    if (!PIDS[pid]) PIDS[pid] = { label: label, unit: unit, bytes: bytes, parse: parse };
+  }
+  function pct(b) { return b[0] * 100 / 255; }
+  function trim(b) { return (b[0] - 128) * 100 / 128; }
+  function temp(b) { return b[0] - 40; }
+  function u16(b) { return b[0] * 256 + b[1]; }
+  function o2v(b) { return b[0] * 0.005; }
+  /* Sensores O2 de banda angosta B1S2..B2S4 (14 = B1S1 ya está en la tabla). */
+  ['15', '16', '17', '18', '19', '1A', '1B'].forEach(function (pid, i) {
+    def(pid, 'Sensor O2 B' + (i < 3 ? 1 : 2) + 'S' + (i < 3 ? i + 2 : i - 2), 'V', 2, o2v);
+  });
+  /* Sensores O2 de banda ancha: lambda = (A*256+B)/32768. */
+  ['24', '25', '26', '27', '28', '29', '2A', '2B', '34', '35', '36', '37', '38', '39', '3A', '3B'].forEach(function (pid) {
+    def(pid, 'Sensor O2 banda ancha ' + pid, 'lambda', 4, function (b) { return u16(b) / 32768; });
+  });
+  def('03', 'Estado sistema combustible', '', 2, u16);
+  def('08', 'Ajuste corto B2', '%', 1, trim);
+  def('09', 'Ajuste largo B2', '%', 1, trim);
+  def('0A', 'Presión combustible', 'kPa', 1, function (b) { return b[0] * 3; });
+  def('13', 'Sensores O2 presentes', '', 1, function (b) { return b[0]; });
+  def('1C', 'Estándar OBD', '', 1, function (b) { return b[0]; });
+  def('1F', 'Tiempo desde arranque', 's', 2, u16);
+  def('21', 'Distancia con MIL encendido', 'km', 2, u16);
+  def('22', 'Presión riel (rel. vacío)', 'kPa', 2, function (b) { return u16(b) * 0.079; });
+  def('23', 'Presión riel (manométrica)', 'kPa', 2, function (b) { return u16(b) * 10; });
+  def('2C', 'EGR comandado', '%', 1, pct);
+  def('2D', 'Error EGR', '%', 1, trim);
+  def('2E', 'Purga EVAP comandada', '%', 1, pct);
+  def('30', 'Calentamientos desde borrado', '', 1, function (b) { return b[0]; });
+  def('31', 'Distancia desde borrado DTC', 'km', 2, u16);
+  def('33', 'Presión barométrica', 'kPa', 1, function (b) { return b[0]; });
+  def('3C', 'Temp. catalizador B1S1', '°C', 2, function (b) { return u16(b) / 10 - 40; });
+  def('3D', 'Temp. catalizador B2S1', '°C', 2, function (b) { return u16(b) / 10 - 40; });
+  def('3E', 'Temp. catalizador B1S2', '°C', 2, function (b) { return u16(b) / 10 - 40; });
+  def('3F', 'Temp. catalizador B2S2', '°C', 2, function (b) { return u16(b) / 10 - 40; });
+  def('43', 'Carga absoluta', '%', 2, function (b) { return u16(b) * 100 / 255; });
+  def('44', 'Relación equiv. comandada', 'lambda', 2, function (b) { return u16(b) / 32768; });
+  def('45', 'Posición relativa acelerador', '%', 1, pct);
+  def('46', 'Temp. ambiente', '°C', 1, temp);
+  def('47', 'Posición acelerador B', '%', 1, pct);
+  def('48', 'Posición acelerador C', '%', 1, pct);
+  def('49', 'Posición pedal D', '%', 1, pct);
+  def('4A', 'Posición pedal E', '%', 1, pct);
+  def('4B', 'Posición pedal F', '%', 1, pct);
+  def('4C', 'Actuador acelerador comandado', '%', 1, pct);
+  def('4D', 'Tiempo con MIL encendido', 'min', 2, u16);
+  def('4E', 'Tiempo desde borrado DTC', 'min', 2, u16);
+  def('51', 'Tipo de combustible', '', 1, function (b) { return b[0]; });
+  def('52', 'Etanol', '%', 1, pct);
+  def('5A', 'Posición relativa pedal', '%', 1, pct);
+  def('5B', 'Batería híbrida restante', '%', 1, pct);
+  def('5C', 'Temp. aceite motor', '°C', 1, temp);
+  def('5E', 'Consumo combustible', 'L/h', 2, function (b) { return u16(b) / 20; });
+  def('61', 'Par demandado conductor', '%', 1, function (b) { return b[0] - 125; });
+  def('62', 'Par real motor', '%', 1, function (b) { return b[0] - 125; });
+  def('63', 'Par de referencia motor', 'Nm', 2, u16);
+})();
+
   // Extrae los bytes hex de una respuesta cruda del ELM327. Acepta con espacios ("41 0C 1A 2B") y sin espacios ("410C1A2B"): cada token se parte en pares hex.
   function hexBytes(raw) {
     if (!raw) return [];
@@ -43,7 +105,49 @@
   }
 
   // Parsea la respuesta de un PID modo 01. Devuelve número o null.
-  function parsePid(pid, raw) {
+  /* PID soportados según la máscara de bits de 0100/0120/0140/...:
+   4 bytes, bit más significativo primero = base+1 .. base+32. */
+function parseSupportedPids(basePid, raw) {
+  var base = parseInt(basePid, 16);
+  if (hasNoData(raw)) return [];
+  var bytes = hexBytes(raw);
+  for (var i = 0; i + 6 <= bytes.length; i++) {
+    if (bytes[i] === 0x41 && bytes[i + 1] === base) {
+      var out = [];
+      for (var bit = 0; bit < 32; bit++) {
+        if (bytes[i + 2 + Math.floor(bit / 8)] & (0x80 >> (bit % 8))) {
+          var pid = (base + bit + 1).toString(16).toUpperCase();
+          out.push(pid.length < 2 ? '0' + pid : pid);
+        }
+      }
+      return out;
+    }
+  }
+  return [];
+}
+
+/* PID sin definición en la tabla: entero crudo de sus bytes de datos. */
+function parsePidRaw(pid, raw) {
+  pid = String(pid).toUpperCase();
+  if (hasNoData(raw)) return null;
+  var bytes = hexBytes(raw);
+  for (var i = 0; i + 1 < bytes.length; i++) {
+    if (bytes[i] === 0x41 && bytes[i + 1] === parseInt(pid, 16)) {
+      var data = [];
+      for (var j = i + 2; j < bytes.length && data.length < 4; j++) {
+        if (bytes[j] === 0x41 && bytes[j + 1] === parseInt(pid, 16)) break;
+        data.push(bytes[j]);
+      }
+      if (!data.length) return null;
+      var v = 0;
+      data.forEach(function (b) { v = v * 256 + b; });
+      return v;
+    }
+  }
+  return null;
+}
+
+function parsePid(pid, raw) {
     pid = String(pid).toUpperCase();
     var def = PIDS[pid];
     if (!def) return null;
@@ -335,9 +439,25 @@
     return { protocol: proto || 'Protocolo detectado (sin nombre)' };
   };
 
+  /* Descubre TODOS los PID modo 01 soportados (0100, 0120, 0140, ...).
+     Devuelve arreglo de claves hex ordenado, p. ej. ['04', '05', '0C', '14']. */
+  Elm327.prototype.discoverSupportedPids = async function () {
+    var bases = ['00', '20', '40', '60', '80', 'A0', 'C0'];
+    var found = {};
+    for (var i = 0; i < bases.length; i++) {
+      if (i > 0 && !found[bases[i]]) break;
+      var raw;
+      try { raw = await this.send('01' + bases[i], 6000); } catch (e) { break; }
+      parseSupportedPids(bases[i], raw).forEach(function (pid) { found[pid] = true; });
+    }
+    this.supportedPids = Object.keys(found).sort();
+    return this.supportedPids;
+  };
+
   Elm327.prototype.readPid = async function (pid) {
     var raw = await this.send('01' + pid);
-    return parsePid(pid, raw);
+    var v = parsePid(pid, raw);
+    return v !== null ? v : parsePidRaw(pid, raw);
   };
 
   Elm327.prototype.readDtcs = async function (mode) {
@@ -392,6 +512,8 @@
     READINESS_MONITORS: READINESS_MONITORS,
     hexBytes: hexBytes,
     parsePid: parsePid,
+    parseSupportedPids: parseSupportedPids,
+    parsePidRaw: parsePidRaw,
     decodeDtc: decodeDtc,
     parseDtcs: parseDtcs,
     parseVin: parseVin,
