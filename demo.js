@@ -35,6 +35,7 @@
     this.stft = 1.5;
     this.ltft = 2.0;
     this.o2 = 0.45;
+    this.o2b = 0.62; // O2 banco 1 sensor 2 (PID 15, clave en v8)
     this.map = 32;
     this.timing = 12;
     this.fault = false;         // falla simulada (inyecta P0300 + P0171)
@@ -86,6 +87,7 @@
     // O2 oscila 0.1-0.9 V; con mezcla pobre se queda bajo.
     this.o2 = this.fault ? clamp(0.12 + noise(0.08), 0.05, 0.4)
                          : clamp(0.45 + Math.sin(this.t * 2.2) * 0.35, 0.08, 0.92);
+    this.o2b = clamp(0.62 + Math.sin(this.t * 0.7) * 0.08 + noise(0.02), 0.1, 0.9);
   };
 
   DemoSim.prototype.values = function () {
@@ -95,12 +97,13 @@
       '0B': +this.map.toFixed(0), '0C': Math.round(this.rpm),
       '0D': Math.round(this.speed), '0E': +this.timing.toFixed(1),
       '0F': +this.iat.toFixed(0), '10': +this.maf.toFixed(1),
-      '11': +this.throttle.toFixed(0), '14': +this.o2.toFixed(2),
+      '11': +this.throttle.toFixed(0), '14': +this.o2.toFixed(2), '15': +this.o2b.toFixed(2),
       '2F': +this.fuel.toFixed(0), '42': +this.voltage.toFixed(1)
     };
   };
 
   DemoSim.prototype.readPid = async function (pid) {
+    // Latencia por PID: el ciclo v8 (9 clave + 1 lento) dura ~0.5 s.
     await sleep(25 + Math.random() * 50);
     var v = this.values()[String(pid).toUpperCase()];
     return (typeof v === 'number') ? v : null;
