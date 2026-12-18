@@ -25,8 +25,10 @@
   };
 
   // PIDs rápidos (cada ciclo) y lentos (uno por ciclo, rotando).
-  var FAST_PIDS = ['0C', '0D', '05', '11'];
-  var SLOW_PIDS = ['0F', '04', '2F', '42', '10', '06', '07', '14', '0B', '0E'];
+  // v8: PID clave en cada ciclo del sondeo continuo (sin pausa entre ciclos).
+  var KEY_PIDS = ['0C', '11', '0B', '14', '15', '06', '07', '05', '0D'];
+  var FAST_PIDS = KEY_PIDS.slice();
+  var SLOW_PIDS = ['0F', '04', '2F', '42', '10', '0E'];
 
 /* PID modo 01 adicionales: se descubren con discoverSupportedPids() y se
    leen en rotación; los que no están en la tabla se guardan como entero crudo. */
@@ -545,6 +547,7 @@ function parseFreezePid(pid, raw) {
 
   global.OBD = {
     PIDS: PIDS,
+    KEY_PIDS: KEY_PIDS,
     FAST_PIDS: FAST_PIDS,
     SLOW_PIDS: SLOW_PIDS,
     READINESS_MONITORS: READINESS_MONITORS,
