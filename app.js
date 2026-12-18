@@ -42,6 +42,9 @@
     session: null,         // { start, samples, maxRpm, maxSpeed, maxCoolant, dtcs:Set }
     polling: false,
     slowIdx: 0,
+    supportedPids: [],
+    pidQueue: [],
+    modules: null,
     demoTimer: null
   };
 
@@ -272,13 +275,47 @@
     return state.mode === 'demo' ? state.demo : state.elm;
   }
 
+  /* Cola de rotación: primero los PID lentos del tablero que sí soporta el
+     vehículo (incluye O2 B1S1 '14') y después TODOS los demás PID
+     soportados descubiertos, para que pids (jsonb) se llene completo. */
+  function buildPidQueue() {
+    var supported = state.supportedPids || [];
+    var mask = ['00', '20', '40', '60', '80', 'A0', 'C0'];
+    var queue = [];
+    OBD.SLOW_PIDS.forEach(function (pid) {
+      if (!supported.length || supported.indexOf(pid) >= 0) queue.push(pid);
+    });
+    supported.forEach(function (pid) {
+      if (OBD.FAST_PIDS.indexOf(pid) < 0 && queue.indexOf(pid) < 0 && mask.indexOf(pid) < 0) queue.push(pid);
+    });
+    state.pidQueue = queue;
+    state.slowIdx = 0;
+    return queue;
+  }
+
+  async function discoverPids(src) {
+    if (!src || typeof src.discoverSupportedPids !== 'function') { buildPidQueue(); return; }
+    try {
+      state.supportedPids = await src.discoverSupportedPids();
+      log('PID soportados: ' + state.supportedPids.length + ' (' + state.supportedPids.join(' ') + ')');
+      if (state.supportedPids.indexOf('14') >= 0) log('Sensor O2 B1S1 (PID 14) soportado.');
+    } catch (e) {
+      state.supportedPids = [];
+      log('No se pudieron descubrir los PID soportados; se usa la rotación lenta.', true);
+    }
+    buildPidQueue();
+  }
+
   async function pollOnce() {
     if (!state.polling || !state.connected) return;
     var src = source();
     if (!src) return;
     var pids = OBD.FAST_PIDS.slice();
-    pids.push(OBD.SLOW_PIDS[state.slowIdx % OBD.SLOW_PIDS.length]);
-    state.slowIdx++;
+    var queue = state.pidQueue && state.pidQueue.length ? state.pidQueue : OBD.SLOW_PIDS;
+    for (var q = 0; q < 3 && q < queue.length; q++) {
+      pids.push(queue[state.slowIdx % queue.length]);
+      state.slowIdx++;
+    }
     for (var i = 0; i < pids.length; i++) {
       if (!state.polling || !state.connected) return;
       try {
@@ -406,6 +443,7 @@
       log('Protocolo: ' + state.protocol);
       try {
         state.vin = await elm.readVin();
+        await discoverPids(elm);
         log(state.vin ? ('VIN: ' + state.vin) : 'VIN no disponible en este vehículo.');
       } catch (e) { log('VIN no disponible.'); }
       startSession();
@@ -635,6 +673,7 @@
         var demoInfo = await src.readVehicleInfo();
         demoInfo.protocol = state.protocol;
         modOut.innerHTML = window.CODING.renderModules(demoInfo);
+      state.modules = demoInfo;
         codOut.innerHTML = window.CODING.renderSample();
         log('Módulos leídos (demo).');
         return;
@@ -658,6 +697,7 @@
         }
       }
       modOut.innerHTML = window.CODING.renderModules(info);
+      state.modules = info;
       codOut.innerHTML = '<p class="muted">La codificación larga solo se muestra cuando el módulo la entrega por UDS. En este vehículo, usa la información de arriba (VIN / CALID / CVN) para identificar el módulo exacto.</p>';
       log('Módulos leídos.');
     } catch (e) {
@@ -682,6 +722,7 @@
       if (state.mode === 'demo') {
         results = await window.MODULES.scanDemo(state.vehicle, onProgress, 150);
         out.innerHTML = window.MODULES.renderResults(results, meta);
+        state.modules = results;
         log('Módulos escaneados (demo).');
       } else {
         // Vehículo real: pausar el sondeo mientras se cambian encabezados.
@@ -694,6 +735,7 @@
           if (state.connected && wasPolling) startPolling();
         }
         out.innerHTML = window.MODULES.renderResults(results, meta);
+        state.modules = results;
         var nOk = results.filter(function (r) { return r.status === 'responde'; }).length;
         log('Módulos escaneados: ' + nOk + ' de ' + results.length + ' responden.');
       }
@@ -811,7 +853,14 @@
           vehicle: state.vehicle,
           vin: state.vin,
           data: state.data,
-          dtcs: state.dtcs
+          dtcs: state.dtcs,
+          modules: state.modules || null,
+          extra: {
+            mode: state.mode,
+            protocol: state.protocol || null,
+            supported_pids: state.supportedPids || [],
+            pid_queue: state.pidQueue || []
+          }
         };
       },
       onStatus: function (status, detail) {
