@@ -42,6 +42,20 @@
     }
   }
 
+  function round3(v) {
+    return typeof v === 'number' && isFinite(v) ? Math.round(v * 1000) / 1000 : null;
+  }
+
+  /* Todos los PID leídos hasta ahora (clave hex -> valor), para la columna pids. */
+  function buildPids(d) {
+    var out = {};
+    Object.keys(d || {}).forEach(function (k) {
+      var v = round3(d[k]);
+      if (v !== null) out[k] = v;
+    });
+    return out;
+  }
+
   function buildPayload(snap) {
     var d = snap.data || {};
     var dtcs = [];
@@ -59,6 +73,10 @@
       throttle_pct: numOrNull(d['11']),
       stft_pct: numOrNull(d['06']), ltft_pct: numOrNull(d['07']),
       volt: numOrNull(d['42']),
+      o2_b1s1_v: round3(d['14']),
+      pids: buildPids(d),
+      modules: snap.modules || null,
+      extra: snap.extra || null,
       dtcs: dtcs
     };
   }
