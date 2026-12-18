@@ -1,7 +1,7 @@
 // Kara · OBD2 — escaneo de módulos (ECUs).
 // Dice qué módulos responden con el adaptador genérico ELM327.
-// Solo sondas de LECTURA: se pide la sesión de diagnóstico por defecto
-// (UDS 0x10 0x01), que no cambia el estado de ningún módulo. No se abre
+// Solo sondas de LECTURA: PID 0x0100, TesterPresent (0x3E00), sesión
+// por defecto (0x1001) y VIN (0x22F190), que no cambian el estado de
 // ninguna sesión extendida, no se borra nada y no se escribe nada.
 //
 // Lo que el OBD2 genérico sí puede alcanzar (ISO 15765-4): el grupo de
@@ -32,6 +32,19 @@
   ];
 
   // Módulos que el OBD2 genérico no puede sondear (ID propio de cada marca).
+  // Módulos UDS de VW tras el gateway (Saveiro 2020).
+  var VW_MODULES = [
+    { id: 'gateway', name: 'Gateway (VW)', tx: '710', rx: '77A' },
+    { id: 'direccion', name: 'Dirección (VW)', tx: '712', rx: '77C' },
+    { id: 'abs', name: 'ABS (VW)', tx: '713', rx: '77D' },
+    { id: 'instrumentos', name: 'Instrumentos (VW)', tx: '714', rx: '77E' },
+    { id: 'srs', name: 'Bolsas de aire (SRS) (VW)', tx: '715', rx: '77F' }
+  ];
+
+  // Sondas de lectura, en orden: una respuesta negativa 0x7F también
+  // prueba que el módulo existe y contesta.
+  var PROBES = ['0100', '3E00', '1001', '22F190'];
+
   var BRAND_MODULES = [
     { id: 'abs', name: 'ABS' },
     { id: 'srs', name: 'Bolsas de aire (SRS)' },
@@ -49,7 +62,7 @@
       return 'En la Ram estos módulos van por el bus CCD de Chrysler y requieren AlfaOBD (con adaptador compatible).';
     }
     if (vehicleId === 'saveiro2020') {
-      return 'En la Saveiro estos módulos usan UDS de VW por CAN y requieren OBDeleven, Carista u ODIS.';
+      return 'En la Saveiro estos módulos se sondean por UDS de VW por CAN (gateway 0x710, dirección 0x712, ABS 0x713, instrumentos 0x714 y bolsas 0x715); lo demás requiere OBDeleven, Carista u ODIS.';
     }
     return 'Estos módulos usan el protocolo propio de cada marca y requieren su app de diagnóstico.';
   }
@@ -69,18 +82,26 @@
   // 0x50 0x01 = sesión aceptada; 0x7F = el módulo está pero no permitió
   // la sesión (también es una respuesta: el módulo existe y contesta).
   function parseProbeResponse(raw) {
-    if (hasNoData(raw)) return { status: 'no-responde', detail: 'Sin respuesta (NO DATA)' };
+    if (hasNoData(raw)) return { status: 'no-responde', responde: false, detail: 'Sin respuesta (NO DATA)', detalle: 'Sin respuesta (NO DATA)' };
     var bytes = OBD.hexBytes(raw);
-    if (!bytes.length) return { status: 'no-responde', detail: 'Sin respuesta' };
+    // Con ATH1 la respuesta trae encabezado y longitud («7E8 06 41 00 …»):
+    // se busca el patrón en el texto compacto.
+    var compact = String(raw).toUpperCase().replace(/[^0-9A-F]/g, '');
+    if (compact.indexOf('4100') !== -1) return { status: 'responde', responde: true, detail: 'Respondió al PID 0x0100', detalle: 'Respondió al PID 0x0100' };
+    if (compact.indexOf('62F190') !== -1) return { status: 'responde', responde: true, detail: 'Respondió al VIN (UDS 0x22F190)', detalle: 'Respondió al VIN (UDS 0x22F190)' };
+    if (compact.indexOf('7E00') !== -1) return { status: 'responde', responde: true, detail: 'Respondió a TesterPresent (UDS 0x3E00)', detalle: 'Respondió a TesterPresent (UDS 0x3E00)' };
+    var neg = compact.match(/7F(01|3E|10|22)([0-9A-F]{2})/);
+    if (neg) return { status: 'responde', responde: true, detail: 'El módulo está, pero rechazó el servicio 0x' + neg[1] + ' (0x' + neg[2] + ')', detalle: 'El módulo está, pero rechazó el servicio 0x' + neg[1] + ' (0x' + neg[2] + ')' };
+    if (!bytes.length) return { status: 'no-responde', responde: false, detail: 'Sin respuesta', detalle: 'Sin respuesta' };
     for (var i = 0; i + 1 < bytes.length; i++) {
       if (bytes[i] === 0x50 && bytes[i + 1] === 0x01) {
-        return { status: 'responde', detail: 'Sesión de diagnóstico aceptada' };
+        return { status: 'responde', responde: true, detail: 'Sesión de diagnóstico aceptada', detalle: 'Sesión de diagnóstico aceptada' };
       }
       if (bytes[i] === 0x7F && bytes[i + 1] === 0x10) {
-        return { status: 'responde', detail: 'El módulo está, pero no permitió la sesión' };
+        return { status: 'responde', responde: true, detail: 'El módulo está, pero no permitió la sesión', detalle: 'El módulo está, pero no permitió la sesión' };
       }
     }
-    return { status: 'responde', detail: 'Respondió con datos no estándar' };
+    return { status: 'responde', responde: true, detail: 'Respondió con datos no estándar', detalle: 'Respondió con datos no estándar' };
   }
 
   // Clasifica la respuesta a la sonda OBD modo 01 PID 00 (solo VPW):
@@ -95,13 +116,55 @@
   }
 
   // Sondea un módulo CAN por su ID físico. Solo lectura.
+  // Configuración CAN común: protocolo 6 (11 bits / 500 kbps), espacios y
+  // encabezados visibles, formato automático ISO-TP y timeout amplio.
+  async function setupCanBase(elm) {
+    var cmds = ['ATSP6', 'ATS1', 'ATH1', 'ATCAF1', 'ATCEA', 'ATAT1', 'ATST96'];
+    for (var i = 0; i < cmds.length; i++) await elm.send(cmds[i], 1500);
+  }
+
+  // Apunta el ELM327 a un módulo y arma el flow control ISO-TP: sin él, una
+  // respuesta multi-trama (VIN 0x22F190) se corta tras el primer trama
+  // porque nadie manda el «sigue» (30 00 00) al módulo.
+  async function setupCan(elm, mod) {
+    await setupCanBase(elm);
+    var cmds = ['ATSH' + mod.tx, 'ATCRA' + mod.rx, 'ATCF' + mod.rx, 'ATCM7FF', 'ATFCSH' + mod.tx, 'ATFCSD300000', 'ATFCSM1'];
+    for (var i = 0; i < cmds.length; i++) await elm.send(cmds[i], 1500);
+  }
+
+  // Direccionamiento funcional 0x7DF: una pregunta para todas las ECUs
+  // legisladas. Filtro 0x7E8 con máscara 0x7F8 deja pasar 0x7E8-0x7EF; si
+  // contesta 0x7E8, el motor responde aunque falle su sonda física. Sin
+  // flow control: el «sigue» no puede ir a la dirección funcional.
+  async function probeFunctional(elm) {
+    try {
+      await setupCanBase(elm);
+      var cmds = ['ATSH7DF', 'ATH1', 'ATCF7E8', 'ATCM7F8', 'ATFCSM0'];
+      for (var i = 0; i < cmds.length; i++) await elm.send(cmds[i], 1500);
+      var raw = await elm.send('0100', 3000);
+      var motor = /(^|\s)7E8(\s|$)/.test(String(raw).toUpperCase()) || parseProbeResponse(raw).responde;
+      return { motor: motor, raw: raw };
+    } catch (e) {
+      return { motor: false, raw: '' };
+    }
+  }
+
+  // Deja el adaptador como lo espera el resto de la app: sin flow control,
+  // sin filtro de recepción, a la dirección funcional y sin encabezados.
+  async function restoreCan(elm) {
+    var cmds = ['ATFCSM0', 'ATAR', 'ATSH7DF', 'ATH0'];
+    for (var i = 0; i < cmds.length; i++) {
+      try { await elm.send(cmds[i], 1500); } catch (e) { /* seguir */ }
+    }
+  }
+
   async function probeOne(elm, mod, timeoutMs) {
     var t0 = Date.now();
     try {
-      await elm.send('ATSH' + mod.tx);
-      await elm.send('ATCRA' + mod.rx);
-      var raw = await elm.send('1001', timeoutMs || 1200);
-      var r = parseProbeResponse(raw);
+      await setupCan(elm, mod);
+      var r = { status: 'no-responde', responde: false, detail: 'Sin respuesta', detalle: 'Sin respuesta' };
+      // Sondas de lectura en orden (PROBES): la primera que conteste gana.
+      for (var p = 0; p < PROBES.length && !r.responde; p++) { try { r = parseProbeResponse(await elm.send(PROBES[p], timeoutMs || 3000)); if (r.responde) { r.detalle += ' · sonda 0x' + PROBES[p]; r.detail = r.detalle; } } catch (e2) { /* probar la siguiente sonda */ } }
       return {
         id: mod.id, name: mod.name, tx: mod.tx, rx: mod.rx,
         status: r.status, detail: r.detail, ms: Date.now() - t0
@@ -146,10 +209,14 @@
       return results;
     }
 
-    // CAN: sondear el grupo legislado 0x7E0–0x7E7, uno por uno.
-    for (i = 0; i < CAN_MODULES.length; i++) {
-      var mod = CAN_MODULES[i];
-      if (onProgress) onProgress(i + 1, CAN_MODULES.length + BRAND_MODULES.length, mod);
+    // CAN: funcional 0x7DF, grupo legislado 0x7E0–0x7E7 y, en VW, UDS tras el gateway.
+    var isVw = vehicleId === 'saveiro2020';
+    var mods = CAN_MODULES.concat(isVw ? VW_MODULES : []);
+    var funcional = await probeFunctional(elm);
+    try {
+    for (i = 0; i < mods.length; i++) {
+      var mod = mods[i];
+      if (onProgress) onProgress(i + 1, mods.length + (isVw ? 0 : BRAND_MODULES.length), mod);
       var r;
       try {
         r = await probeOne(elm, mod, 1200);
@@ -160,17 +227,21 @@
         r.detail = r.status === 'responde'
           ? r.detail + ' · ID 0x' + mod.tx
           : 'Sin respuesta en el ID 0x' + mod.tx;
-      } else if (r.status === 'responde') {
+      } else if (r.status === 'responde' && !isVw) {
         r.detail = 'Respondió en el ID 0x' + mod.tx + ' (el fabricante decide qué ECU es: puede ser ABS, híbrido, etc.)';
-      } else {
+      } else if (r.status !== 'responde') {
         r.detail = 'Sin respuesta en el ID 0x' + mod.tx;
       }
+      if (mod.id === 'ecm' && funcional.motor && r.status !== 'responde') { r.status = 'responde'; r.detail = 'Respondió por direccionamiento funcional 0x7DF (respuesta 0x7E8)'; }
       results.push(r);
-    }
-    BRAND_MODULES.forEach(function (m, idx) {
-      if (onProgress) onProgress(CAN_MODULES.length + idx + 1, CAN_MODULES.length + BRAND_MODULES.length, m);
+      }
+    (isVw ? [] : BRAND_MODULES).forEach(function (m, idx) {
+      if (onProgress) onProgress(mods.length + idx + 1, mods.length + BRAND_MODULES.length, m);
       results.push({ id: m.id, name: m.name, status: 'no-aplica', detail: brandNote(vehicleId) });
     });
+    } finally {
+      await restoreCan(elm);
+    }
     return results;
   }
 
@@ -191,8 +262,8 @@
         rows.push({ id: mod.id, name: mod.name, tx: mod.tx, rx: mod.rx, status: 'no-responde', ms: 0, detail: 'Sin respuesta en el ID 0x' + mod.tx });
       }
     });
-    BRAND_MODULES.forEach(function (m) {
-      rows.push({ id: m.id, name: m.name, status: 'no-aplica', detail: brandNote(vehicleId) });
+    (vehicleId === 'saveiro2020' ? VW_MODULES : BRAND_MODULES).forEach(function (m) {
+      rows.push({ id: m.id, name: m.name, tx: m.tx, rx: m.rx, status: vehicleId === 'saveiro2020' ? 'responde' : 'no-aplica', ms: vehicleId === 'saveiro2020' ? 96 : 0, detail: vehicleId === 'saveiro2020' ? 'Respondió a TesterPresent (UDS 0x3E00) · sonda 0x3E00 · ID 0x' + m.tx + ' (simulado)' : brandNote(vehicleId) });
     });
     return rows;
   }
@@ -244,6 +315,11 @@
 
   global.MODULES = {
     CAN_MODULES: CAN_MODULES,
+    VW_MODULES: VW_MODULES,
+    PROBES: PROBES,
+    setupCan: setupCan,
+    probeFunctional: probeFunctional,
+    restoreCan: restoreCan,
     BRAND_MODULES: BRAND_MODULES,
     brandApp: brandApp,
     brandNote: brandNote,
