@@ -165,7 +165,26 @@ function parsePid(pid, raw) {
     return null;
   }
 
-  // Decodifica 2 bytes a código DTC, ej. [0x01,0x03] -> "P0103".
+  // Freeze frame (modo 02): respuesta "42 <PID> <frame> <datos...>", frame 00.
+// Reusa la tabla de PIDs del modo 01; sin definición, entero crudo.
+function parseFreezePid(pid, raw) {
+  pid = String(pid).toUpperCase();
+  if (hasNoData(raw)) return null;
+  var bytes = hexBytes(raw);
+  for (var i = 0; i + 2 < bytes.length; i++) {
+    if (bytes[i] === 0x42 && bytes[i + 1] === parseInt(pid, 16)) {
+      var def = PIDS[pid];
+      var data = bytes.slice(i + 3, def ? i + 3 + def.bytes : i + 7);
+      if (!data.length || (def && data.length < def.bytes)) return null;
+      if (!def) { var v = 0; data.forEach(function (b) { v = v * 256 + b; }); return v; }
+      var value = def.parse(data);
+      return (typeof value === 'number' && isFinite(value)) ? value : null;
+    }
+  }
+  return null;
+}
+
+// Decodifica 2 bytes a código DTC, ej. [0x01,0x03] -> "P0103".
   function decodeDtc(b1, b2) {
     if (b1 === 0x00 && b2 === 0x00) return null;
     var letters = ['P', 'C', 'B', 'U'];
@@ -500,6 +519,25 @@ function parsePid(pid, raw) {
     return { vin: vin, calIds: calIds, cvn: cvn };
   };
 
+  // Freeze frame completo: DTC (020200) + valor congelado de cada PID pedido.
+  // Sin DTC de freeze no se piden los PID (no hay frame que leer).
+  Elm327.prototype.readFreezeFrame = function (pids) {
+    var self = this;
+    return this.readFreezeDtc().then(function (dtc) {
+      var out = { dtc: dtc || null, frame: 0, pids: {} };
+      if (!dtc) return out;
+      var list = (pids || []).filter(function (pid) { return pid !== '02'; });
+      return list.reduce(function (chain, pid) {
+        return chain.then(function () {
+          return self.send('02' + pid + '00').then(function (raw) {
+            var value = parseFreezePid(pid, raw);
+            if (value !== null) out.pids[pid] = value;
+          }).catch(function () { /* PID sin freeze: se omite */ });
+        });
+      }, Promise.resolve()).then(function () { return out; });
+    });
+  };
+
   Elm327.prototype.readFreezeDtc = async function () {
     var raw = await this.send('0202', 6000);
     return parseFreezeDtc(raw);
@@ -518,6 +556,7 @@ function parsePid(pid, raw) {
     parseDtcs: parseDtcs,
     parseVin: parseVin,
     parseFreezeDtc: parseFreezeDtc,
+    parseFreezePid: parseFreezePid,
     parseReadiness: parseReadiness,
     parseMode06: parseMode06,
     parseMode09String: parseMode09String,

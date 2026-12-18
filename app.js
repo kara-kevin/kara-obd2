@@ -45,6 +45,13 @@
     supportedPids: [],
     pidQueue: [],
     modules: null,
+    readiness: null,
+    mode06: null,
+    vehicleInfo: null,
+    freezeFrame: null,
+    verification: null,
+    verificationSnapshotPending: false,
+    verifying: false,
     demoTimer: null
   };
 
@@ -514,6 +521,9 @@
     state.data = {};
     state.dtcs = { stored: [], pending: [], permanent: [] };
     state.freezeDtc = null;
+    state.modules = null; state.readiness = null; state.mode06 = null;
+    state.vehicleInfo = null; state.freezeFrame = null;
+    state.verification = null; state.verificationSnapshotPending = false;
     setStatus('Desconectado', '');
     $('conn-info').innerHTML = 'Sin conexión.';
     $('btn-connect-ble').disabled = false;
@@ -612,6 +622,7 @@
     out.innerHTML = '<p class="muted">Leyendo monitores…</p>';
     try {
       var data = await src.readReadiness();
+      state.readiness = data;
       out.innerHTML = window.DIAG.renderReadiness(data);
       log('Monitores leídos: testigo ' + (data && data.mil ? 'PRENDIDO' : 'apagado') + '.');
     } catch (e) {
@@ -643,6 +654,7 @@
     out.innerHTML = '<p class="muted">Leyendo pruebas Modo 06…</p>';
     try {
       var list = await src.readMode06();
+      state.mode06 = list;
       out.innerHTML = window.DIAG.renderMode06(list);
       log('Modo 06: ' + list.length + ' prueba(s).');
     } catch (e) {
@@ -656,6 +668,8 @@
     out.innerHTML = '<p class="muted">Leyendo info del vehículo…</p>';
     try {
       var info = await src.readVehicleInfo();
+      state.vehicleInfo = info;
+      if (info && info.vin) state.vin = info.vin;
       out.innerHTML = window.DIAG.renderVehicleInfo(info);
     } catch (e) {
       out.innerHTML = '<p class="notice error">No se pudo leer la información: ' + escapeHtml(e.message || e) + '</p>';
@@ -680,6 +694,8 @@
       }
       // Vehículo real: pausar el sondeo mientras se cambian encabezados.
       var info = await src.readVehicleInfo();
+      state.vehicleInfo = info;
+      if (info && info.vin) state.vin = info.vin;
       info.protocol = state.protocol;
       var isCan = /CAN/i.test(state.protocol || '');
       if (isCan && state.elm) {
@@ -844,9 +860,128 @@
     markSyncState();
     renderDash(); renderDtcs();
 
-    // Kara en vivo: la app manda una lectura cada 2 s a Supabase.
+    // ---------- Verificación automática al activar Kara en vivo ----------
+  // Equivalente a un escaneo completo: todos los PID soportados, DTC
+  // 03/07/0A, freeze frame (02), readiness (0101), Modo 06, VIN (0902)
+  // y sondeo de módulos. Al final manda UN snapshot a Supabase
+  // (extra.snapshot=true y extra.verification con todo) y reanuda el ciclo.
+  function setVerificationStatus(text) {
+    var box = $('verification-status');
+    if (box) { box.textContent = text; box.classList.remove('hidden'); }
+  }
+
+  function verificationSummary(v) {
+    return {
+      pids_read: Object.keys(v.pids || {}).length,
+      pids_supported: (v.supported_pids || []).length,
+      dtcs_stored: ((v.dtcs || {}).stored || []).length,
+      dtcs_pending: ((v.dtcs || {}).pending || []).length,
+      dtcs_permanent: ((v.dtcs || {}).permanent || []).length,
+      freeze_dtc: v.freeze_frame ? v.freeze_frame.dtc : null,
+      freeze_pids: v.freeze_frame ? Object.keys(v.freeze_frame.pids || {}).length : 0,
+      readiness_monitors: v.readiness && v.readiness.monitors ? v.readiness.monitors.length : 0,
+      mode06_tests: Array.isArray(v.mode06) ? v.mode06.length : 0,
+      vin: v.vehicle_info ? (v.vehicle_info.vin || null) : null,
+      modules_found: Array.isArray(v.modules) ? v.modules.filter(function (m) { return m && m.status === 'responde'; }).length : 0,
+      modules_probed: Array.isArray(v.modules) ? v.modules.length : 0,
+      errors: (v.errors || []).length
+    };
+  }
+
+  async function runAutoVerification() {
+    if (state.verifying || !state.connected) return;
+    var src = source();
+    if (!src) return;
+    state.verifying = true;
+    var wasPolling = state.polling;
+    stopPolling();
+    var started = Date.now();
+    var v = {
+      kind: 'verificacion', at: new Date(started).toISOString(),
+      mode: state.mode, protocol: state.protocol || null,
+      supported_pids: [], pids: {}, dtcs: null, freeze_frame: null,
+      readiness: null, mode06: null, vehicle_info: null, modules: null,
+      errors: []
+    };
+    function alive() { var t = $('live-toggle'); return state.connected && t && t.checked; }
+    async function step(label, fn) {
+      if (!alive()) return;
+      setVerificationStatus('Verificación automática: ' + label + '…');
+      try { await fn(); } catch (e) { v.errors.push(label + ': ' + (e && e.message ? e.message : e)); }
+    }
+    try {
+      await step('descubriendo PID soportados', async function () {
+        if (!state.supportedPids || !state.supportedPids.length) await discoverPids();
+        v.supported_pids = (state.supportedPids || []).slice();
+      });
+      await step('leyendo todos los PID', async function () {
+        var list = v.supported_pids.length ? v.supported_pids : OBD.FAST_PIDS.concat(OBD.SLOW_PIDS);
+        for (var i = 0; i < list.length; i++) {
+          if (!alive()) return;
+          var pid = list[i];
+          if (parseInt(pid, 16) % 32 === 0) continue; // PID mapa de bits, no es un valor
+          try {
+            var value = await src.readPid(pid);
+            if (value !== null && value !== undefined) { state.data[pid] = value; v.pids[pid] = value; }
+          } catch (e) { /* PID sin respuesta: sigue con el resto */ }
+        }
+        renderDash();
+      });
+      await step('leyendo DTC 03/07/0A', async function () {
+        state.dtcs = { stored: [], pending: [], permanent: [] };
+        await readAllDtcs();
+        v.dtcs = {
+          stored: (state.dtcs.stored || []).slice(),
+          pending: (state.dtcs.pending || []).slice(),
+          permanent: (state.dtcs.permanent || []).slice()
+        };
+      });
+      await step('leyendo freeze frame', async function () {
+        var list = (v.supported_pids.length ? v.supported_pids : Object.keys(v.pids))
+          .filter(function (pid) { return pid !== '01' && parseInt(pid, 16) % 32 !== 0; });
+        state.freezeFrame = await src.readFreezeFrame(list);
+        state.freezeDtc = state.freezeFrame ? state.freezeFrame.dtc : null;
+        v.freeze_frame = state.freezeFrame;
+        renderDtcs();
+      });
+      await step('leyendo readiness', async function () {
+        state.readiness = null; await readReadiness(); v.readiness = state.readiness;
+      });
+      await step('leyendo Modo 06', async function () {
+        state.mode06 = null; await readMode06(); v.mode06 = state.mode06;
+      });
+      await step('leyendo VIN e info del vehículo', async function () {
+        state.vehicleInfo = null; await readVehicleInfo(); v.vehicle_info = state.vehicleInfo;
+      });
+      await step('sondeando módulos', async function () {
+        state.modules = null; await scanModules(); v.modules = state.modules;
+      });
+      if (!alive()) {
+        setVerificationStatus('Verificación automática cancelada (Kara en vivo desactivado o desconectado).');
+        return;
+      }
+      v.duration_ms = Date.now() - started;
+      v.summary = verificationSummary(v);
+      state.verification = v;
+      state.verificationSnapshotPending = true;
+      window.LIVE.sendSnapshot();
+      setVerificationStatus('Verificación automática enviada a Kara · ' + v.summary.pids_read + ' PID · ' +
+        (v.summary.dtcs_stored + v.summary.dtcs_pending + v.summary.dtcs_permanent) + ' DTC · ' +
+        v.summary.modules_found + '/' + v.summary.modules_probed + ' módulos' +
+        (v.summary.errors ? ' · ' + v.summary.errors + ' paso(s) con error' : '') + '.');
+      log('Verificación automática: snapshot enviado a Supabase (' + v.summary.pids_read + ' PID, freeze ' +
+        (v.summary.freeze_dtc || 'sin DTC') + ', VIN ' + (v.summary.vin || '—') + ').');
+    } finally {
+      state.verifying = false;
+      if (wasPolling && state.connected) startPolling();
+    }
+  }
+
+  // Kara en vivo: la app manda una lectura cada 2 s a Supabase.
     window.LIVE.configure({
       getSnapshot: function () {
+        var snapshot = !!state.verificationSnapshotPending;
+        state.verificationSnapshotPending = false;
         return {
           connected: state.connected,
           sessionId: state.session ? state.session.id : null,
@@ -859,7 +994,10 @@
             mode: state.mode,
             protocol: state.protocol || null,
             supported_pids: state.supportedPids || [],
-            pid_queue: state.pidQueue || []
+            pid_queue: state.pidQueue || [],
+            verifying: !!state.verifying,
+            snapshot: snapshot,
+            verification: snapshot ? state.verification : (state.verification ? { kind: 'verificacion', at: state.verification.at, summary: state.verification.summary } : null)
           }
         };
       },
@@ -888,6 +1026,7 @@
         return;
       }
       window.LIVE.setEnabled(e.target.checked);
+      if (e.target.checked) runAutoVerification();
     });
 
     // Instalación PWA.

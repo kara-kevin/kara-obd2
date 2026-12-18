@@ -124,6 +124,22 @@
     return this.vin;
   };
 
+  // Freeze frame simulado: mismo contrato que el ELM327 real.
+  DemoSim.prototype.readFreezeFrame = function (pids) {
+    var self = this;
+    return this.readFreezeDtc().then(function (dtc) {
+      var out = { dtc: dtc || null, frame: 0, pids: {} };
+      if (!dtc) return out;
+      return (pids || []).filter(function (pid) { return pid !== '02'; }).reduce(function (chain, pid) {
+        return chain.then(function () {
+          return self.readPid(pid).then(function (value) {
+            if (value !== null && value !== undefined) out.pids[pid] = value;
+          }).catch(function () { /* PID sin freeze: se omite */ });
+        });
+      }, Promise.resolve()).then(function () { return out; });
+    });
+  };
+
   DemoSim.prototype.readFreezeDtc = async function () {
     await sleep(100);
     return this.fault ? 'P0300' : null;

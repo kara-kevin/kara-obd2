@@ -62,6 +62,7 @@
     if (snap.dtcs) {
       (snap.dtcs.stored || []).forEach(function (c) { if (dtcs.indexOf(c) < 0) dtcs.push(c); });
       (snap.dtcs.pending || []).forEach(function (c) { if (dtcs.indexOf(c) < 0) dtcs.push(c); });
+      (snap.dtcs.permanent || []).forEach(function (c) { if (dtcs.indexOf(c) < 0) dtcs.push(c); });
     }
     return {
       session_id: snap.sessionId || null,
@@ -193,6 +194,8 @@
     buildPayload: buildPayload,
     queueLen: queueLen,
     _state: state,
+    // Envía ya un snapshot (verificación automática) sin esperar al ciclo de 2 s.
+    sendSnapshot: sendOnce,
     _sendOnce: sendOnce
   };
 })(typeof window !== 'undefined' ? window : globalThis);

@@ -204,12 +204,13 @@
   <section id="view-live" class="view">
     <div class="card">
       <h2><span class="live-dot" id="live-dot"></span>Kara en vivo</h2>
-      <p class="muted">Cuando está activo, la app manda cada 2 segundos una lectura a tu Supabase y Kara la ve en vivo para diagnosticar mientras manejas.</p>
+      <p class="muted">Al activarlo conectado, corre la verificación automática (todos los PID, DTC 03/07/0A, freeze frame, readiness, Modo 06, VIN y módulos), manda ese snapshot a tu Supabase y luego manda cada 2 segundos una lectura a tu Supabase y Kara la ve en vivo para diagnosticar mientras manejas.</p>
       <div class="switch-row">
         <span>Transmitir en vivo a Kara</span>
         <span class="switch"><input type="checkbox" id="live-toggle" aria-label="Transmitir en vivo a Kara"><span class="slider"></span></span>
       </div>
       <div id="live-status" class="notice info">Vivo apagado.</div>
+            <div id="verification-status" class="notice info hidden">Verificación automática: se ejecuta al activar Kara en vivo conectado.</div>
       <p class="muted small">Última transmisión: <span id="live-last">—</span> · Pendientes: <span id="live-pending">0</span></p>
       <button id="btn-share-live2" class="btn btn-accent btn-big" type="button">Compartir resumen con Kara</button>
       <p class="muted small">El resumen se copia o se comparte como texto, para pegarlo en el chat con Muse.</p>
