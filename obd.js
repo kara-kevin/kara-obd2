@@ -28,13 +28,13 @@
   var FAST_PIDS = ['0C', '0D', '05', '11'];
   var SLOW_PIDS = ['0F', '04', '2F', '42', '10', '06', '07', '14', '0B', '0E'];
 
-  // Extrae los bytes hex de una respuesta cruda del ELM327.
+  // Extrae los bytes hex de una respuesta cruda del ELM327. Acepta con espacios ("41 0C 1A 2B") y sin espacios ("410C1A2B"): cada token se parte en pares hex.
   function hexBytes(raw) {
     if (!raw) return [];
     var cleaned = String(raw)
       .replace(/SEARCHING\.\.\./gi, ' ')
       .replace(/[^0-9A-Fa-f]/g, ' ');
-    return cleaned.split(/\s+/).filter(function (t) { return t.length === 2; })
+    return cleaned.split(/\s+/).reduce(function (acc, t) { for (var i = 0; i + 1 < t.length; i += 2) acc.push(t.substr(i, 2)); return acc; }, [])
       .map(function (t) { return parseInt(t, 16); });
   }
 
