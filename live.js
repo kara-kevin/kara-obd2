@@ -1,4 +1,4 @@
-// Kara · OBD2 — "Kara en vivo": transmite una lectura cada ~2 s a Supabase
+// Kara · OBD2 — "Kara en vivo": envía al completar cada ciclo de sondeo (tope: 1 envío cada 0.5 s) a Supabase
 // (tabla obd_live) para que Muse la revise en tiempo real y diagnostique.
 // Nunca bloquea el tablero: cada envío es independiente, si falla se guarda
 // en el teléfono (cola local, máx. 30) y se reintenta. Si Supabase no responde
@@ -9,7 +9,7 @@
 
   var QUEUE_KEY = 'kara.obd2.live.queue.v1';
   var MAX_QUEUE = 30;
-  var FAST_MS = 2000;
+  var MIN_SEND_MS = 500; // v8: tope de envío, máximo uno cada 0.5 s
   var SLOW_MS = 15000;
   var FAILS_TO_UNAVAILABLE = 3;
 
@@ -17,12 +17,14 @@
 
   var state = {
     enabled: false,
-    timer: null,
-    intervalMs: FAST_MS,
+    lastAttemptAt: 0,
+    minIntervalMs: MIN_SEND_MS,
+    pollMs: null,
+    sending: false,
     fails: 0,
     status: 'off', // 'off' | 'live' | 'pending' | 'unavailable'
     lastSentAt: null,
-    getSnapshot: null, // function() -> {connected, sessionId, vehicle, vin, data, dtcs} | null
+    getSnapshot: null, // function() -> {connected, sessionId, vehicle, vin, data, dtcs, pollMs} | null
     onStatus: null     // function(status, detail)
   };
 
@@ -77,7 +79,7 @@
       o2_b1s1_v: round3(d['14']),
       pids: buildPids(d),
       modules: snap.modules || null,
-      extra: snap.extra || null,
+      extra: Object.assign({}, snap.extra || {}, { poll_ms: round3(snap.pollMs != null ? snap.pollMs : state.pollMs) }),
       dtcs: dtcs
     };
   }
@@ -116,6 +118,7 @@
   }
 
   function sendOnce() {
+    if (state.sending) return false;
     if (!state.enabled) return;
     var snap = null;
     try { snap = (typeof state.getSnapshot === 'function') ? state.getSnapshot() : null; } catch (e) {}
@@ -123,29 +126,34 @@
       setStatus('pending', 'Sin conexión al vehículo: se guarda en el teléfono.');
       return;
     }
+    state.sending = true;
+    state.lastAttemptAt = Date.now();
     var payload = buildPayload(snap);
     var req;
     try { req = postLive(payload); }
     catch (e) {
       state.fails++;
       enqueue(payload);
+      state.sending = false;
       setStatus('pending', 'Sin red: lectura guardada en el teléfono (' + queueLen() + ' pendiente(s)).');
       return;
     }
     req.then(function (resp) {
+      state.sending = false;
       if (!resp.ok) throw new Error('HTTP ' + resp.status);
       state.fails = 0;
-      if (state.intervalMs !== FAST_MS) { state.intervalMs = FAST_MS; if (state.enabled) armTimer(); }
+      state.minIntervalMs = MIN_SEND_MS;
       state.lastSentAt = Date.now();
       flushQueue().catch(function () {});
       setStatus('live', 'Kara está viendo en vivo.');
     }).catch(function () {
+      state.sending = false;
       state.fails++;
       enqueue(payload);
       if (typeof navigator !== 'undefined' && navigator && navigator.onLine === false) {
         setStatus('pending', 'Sin internet: lectura guardada en el teléfono (' + queueLen() + ' pendiente(s)).');
       } else if (state.fails >= FAILS_TO_UNAVAILABLE) {
-        if (state.intervalMs !== SLOW_MS) { state.intervalMs = SLOW_MS; if (state.enabled) armTimer(); }
+        state.minIntervalMs = SLOW_MS;
         setStatus('unavailable', 'Supabase no responde (probablemente el proyecto está pausado). El vivo no está disponible hasta reactivarlo; los datos quedan guardados en el teléfono.');
       } else {
         setStatus('pending', 'La nube no respondió: lectura guardada en el teléfono (' + queueLen() + ' pendiente(s)).');
@@ -159,23 +167,28 @@
     saveQueue(q);
   }
 
-  function armTimer() {
-    if (state.timer) clearInterval(state.timer);
-    state.timer = setInterval(sendOnce, state.intervalMs);
+  // v8: app.js llama esto al completar cada ciclo; el tope descarta ciclos
+  // intermedios (el siguiente trae datos frescos) sin encolar lecturas viejas.
+  function onCycle(pollMs) {
+    if (typeof pollMs === 'number' && isFinite(pollMs)) state.pollMs = pollMs;
+    if (!state.enabled || state.sending) return false;
+    if (Date.now() - state.lastAttemptAt < state.minIntervalMs) return false;
+    sendOnce();
+    return true;
   }
 
   function setEnabled(on) {
     state.enabled = !!on;
-    if (state.timer) { clearInterval(state.timer); state.timer = null; }
+    state.lastAttemptAt = 0;
     if (!on) {
-      state.fails = 0; state.intervalMs = FAST_MS;
+      state.fails = 0; state.minIntervalMs = MIN_SEND_MS;
       setStatus('off', 'Vivo apagado.');
       return;
     }
-    state.intervalMs = FAST_MS;
+    state.minIntervalMs = MIN_SEND_MS;
     setStatus('pending', 'Conectando el vivo…');
     sendOnce();
-    armTimer();
+    // Sin temporizador: onCycle() envía al completar cada ciclo.
   }
 
   function configure(opts) {
@@ -194,7 +207,9 @@
     buildPayload: buildPayload,
     queueLen: queueLen,
     _state: state,
-    // Envía ya un snapshot (verificación automática) sin esperar al ciclo de 2 s.
+    // Envía ya un snapshot (verificación automática) sin esperar al siguiente ciclo.
+    onCycle: onCycle,
+    MIN_SEND_MS: MIN_SEND_MS,
     sendSnapshot: sendOnce,
     _sendOnce: sendOnce
   };
